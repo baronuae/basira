@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Basira · بصيرة</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#000;--ink:#fff;--y:#ffd400;--btn:#111;--line:#ffd400;--soft:#cfcfcf;--red:#ff4d4d;--grn:#36d576}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Naskh Arabic",Tahoma,sans-serif}
+body{display:flex;flex-direction:column;min-height:100dvh;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 2px}
+h1{font-size:22px;margin:0;color:var(--y)}
+.top{display:flex;gap:8px}
+.top button{min-height:48px;min-width:48px;padding:0 14px;font-size:17px;font-weight:700;border-radius:12px;border:2px solid var(--line);background:var(--btn);color:var(--ink)}
+#cam{position:relative;height:24vh;min-height:130px;border-radius:14px;overflow:hidden;border:2px solid #333;background:#0b0b0b}
+#cam video{width:100%;height:100%;object-fit:cover}
+#camoff{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px;color:var(--soft);font-size:17px}
+#status{margin:10px 2px;min-height:3.2em;font-size:21px;line-height:1.35;font-weight:600}
+#status.busy{color:var(--y)}#status.err{color:var(--red)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:1}
+.big{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:118px;border-radius:18px;border:3px solid var(--line);background:var(--btn);color:var(--ink);font-size:24px;font-weight:800;padding:8px;text-align:center}
+.big .ic{font-size:40px;line-height:1}
+.big:active,.big.on{background:var(--y);color:#000}
+#help{border-color:var(--red)}#help:active{background:var(--red)}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin:10px 0}
+.row button{min-height:76px;border-radius:16px;border:3px solid var(--line);background:var(--btn);color:var(--ink);font-size:20px;font-weight:800}
+#talk.on{background:var(--y);color:#000}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:4px solid #4da3ff;outline-offset:2px}
+dialog{background:#000;color:#fff;border:3px solid var(--y);border-radius:16px;width:min(560px,96vw);max-height:92dvh;padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.8)}
+dialog h2{margin:0 0 10px;color:var(--y);font-size:22px}
+label{display:block;margin:12px 0 4px;font-size:18px;font-weight:700}
+input,select{width:100%;min-height:52px;font-size:18px;padding:8px 10px;border-radius:10px;border:2px solid #777;background:#111;color:#fff}
+.note{font-size:15px;color:var(--soft);margin:6px 0;line-height:1.4}
+.drow{display:flex;gap:10px;margin-top:16px}
+.drow button{flex:1;min-height:56px;font-size:19px;font-weight:800;border-radius:12px;border:2px solid var(--y);background:#111;color:#fff}
+.drow .p{background:var(--y);color:#000}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+ <h1 id="ttl">Basira</h1>
+ <div class="top">
+  <button id="lang" aria-label="Switch language">عربي</button>
+  <button id="set" aria-label="Settings">⚙</button>
+ </div>
+</header>
+
+<div id="cam" aria-hidden="true"><video id="v" playsinline muted autoplay></video><div id="camoff"></div></div>
+
+<div id="status" role="status" aria-live="assertive" aria-atomic="true"></div>
+
+<main class="grid">
+ <button class="big" id="read"><span class="ic" aria-hidden="true">📖</span><span id="t-read"></span></button>
+ <button class="big" id="desc"><span class="ic" aria-hidden="true">👁️</span><span id="t-desc"></span></button>
+ <button class="big" id="money"><span class="ic" aria-hidden="true">💵</span><span id="t-money"></span></button>
+ <button class="big" id="help"><span class="ic" aria-hidden="true">🆘</span><span id="t-help"></span></button>
+</main>
+<div class="row">
+ <button id="talk"></button>
+ <button id="again"></button>
+ <button id="stop"></button>
+</div>
+
+<dialog id="dlg" aria-labelledby="dh"><form method="dialog" id="df"></form></dialog>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('basira.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('basira.'+k,JSON.stringify(v))}catch(e){}}};
+const S={lang:store.get('lang',(navigator.language||'en').startsWith('ar')?'ar':'en'),rate:store.get('rate',1),voice:store.get('voice','app'),key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),contacts:store.get('contacts',[]),last:'',busy:false,stream:null};
+
+const T={
+ en:{title:'Basira',read:'Read text',desc:'What is in front of me',money:'Money',help:'Call for help',talk:'🎤 Tap and speak',again:'↻ Repeat',stop:'■ Stop',lang:'عربي',
+  ready:'Ready. Point the camera and choose: read text, what is in front of me, money, or call for help. You can also tap Speak and ask a question.',
+  camOff:'Camera is off. Allow the camera for this site to use reading and describing.',camAsk:'Starting camera…',
+  shot:'Photo taken. Thinking…',noKey:'The AI key is not set. Open settings, the gear button at the top, and paste your Claude key.',
+  netErr:'Could not reach the AI service. Check the internet and try again.',keyErr:'The AI key was refused. Check it in settings.',
+  noCam:'No camera picture yet. Wait a moment and try again.',
+  listen:'Listening…',noMic:'Voice commands are not available in this browser.',heard:q=>'You said: '+q,
+  helpNone:'No help contacts yet. Open settings to add a family member.',helpSent:n=>'Opening WhatsApp to '+n+' with your location. Press send.',
+  helpCall:n=>'Calling '+n+'.',locWait:'Getting your location…',locFail:'Location not available; sending without it.',
+  sosMsg:(m)=>'I need help. This message was sent from the Basira app.'+(m?' My location: '+m:''),
+  setT:'Settings',keyL:'Claude AI key',keyN:'Create a key at console.anthropic.com, then paste it here. It is saved only on this phone and is sent only to Anthropic.',
+  modelL:'AI model',rateL:'Speaking speed',voiceL:'Who speaks the answers',voiceApp:'This app (recommended)',voiceSr:'Only my screen reader (TalkBack)',
+  cL:'Help contacts',cName:'Name',cPh:'Phone (05…)',cN:'Help tries the first contact. Long press Help to call instead of WhatsApp.',
+  save:'Save',close:'Close',saved:'Settings saved.',test:'Test the key',testOk:'The AI key works.',
+  sys:'You are Basira, an assistant for a blind or low-vision person in the United Arab Emirates. Your answer will be read aloud, so write plain short sentences, no lists, no markdown, no emojis. Reply in English.',
+  pRead:'Read all the text in this photo aloud, in reading order. Read Arabic text in Arabic and English text in English, exactly as written. If it is a letter, bill or label, start with one short sentence saying what it is. If the text is cut off or blurry, say which part and how to move the phone (left, right, closer, further). If there is no text, say so.',
+  pDesc:'Describe what is in front of me in 3 to 5 short sentences, most important first: people, obstacles, steps, doors, signs, vehicles, and anything dangerous. Give directions as clock positions or left/right and rough distance in steps. Read any important sign.',
+  pMoney:'Identify the money in this photo. Name each UAE dirham note or coin you can see and give the total in dirhams. If it is another currency, say which. If you are not sure, say so and say how to hold the note (flat, closer, better light). Do not guess.',
+  pAsk:q=>'Answer this question about the photo: "'+q+'". Be brief and practical. If the photo does not show enough to answer, say what to point the camera at.'},
+ ar:{title:'بصيرة',read:'اقرأ النص',desc:'ماذا أمامي',money:'النقود',help:'اطلب المساعدة',talk:'🎤 اضغط وتكلم',again:'↻ أعد',stop:'■ توقف',lang:'English',
+  ready:'جاهز. وجّه الكاميرا واختر: اقرأ النص، ماذا أمامي، النقود، أو اطلب المساعدة. يمكنك أيضاً الضغط على زر تكلم وطرح سؤال.',
+  camOff:'الكاميرا مغلقة. اسمح للموقع باستخدام الكاميرا لتعمل القراءة والوصف.',camAsk:'جارٍ تشغيل الكاميرا…',
+  shot:'تم التقاط الصورة. لحظة من فضلك…',noKey:'مفتاح الذكاء الاصطناعي غير موجود. افتح الإعدادات من زر الترس في الأعلى والصق مفتاح Claude.',
+  netErr:'تعذّر الاتصال بخدمة الذكاء الاصطناعي. تأكد من الإنترنت وحاول مرة أخرى.',keyErr:'تم رفض مفتاح الذكاء الاصطناعي. راجعه في الإعدادات.',
+  noCam:'لا توجد صورة من الكاميرا بعد. انتظر لحظة وحاول مرة أخرى.',
+  listen:'أستمع إليك…',noMic:'الأوامر الصوتية غير متاحة في هذا المتصفح.',heard:q=>'قلت: '+q,
+  helpNone:'لا توجد جهات اتصال للمساعدة. افتح الإعدادات وأضف أحد أفراد العائلة.',helpSent:n=>'سيتم فتح واتساب إلى '+n+' مع موقعك. اضغط إرسال.',
+  helpCall:n=>'جارٍ الاتصال بـ '+n+'.',locWait:'جارٍ تحديد موقعك…',locFail:'الموقع غير متاح، سيتم الإرسال بدونه.',
+  sosMsg:(m)=>'أحتاج إلى مساعدة. أُرسلت هذه الرسالة من تطبيق بصيرة.'+(m?' موقعي: '+m:''),
+  setT:'الإعدادات',keyL:'مفتاح Claude للذكاء الاصطناعي',keyN:'أنشئ مفتاحاً من console.anthropic.com ثم الصقه هنا. يُحفظ على هذا الهاتف فقط ويُرسل إلى Anthropic فقط.',
+  modelL:'نموذج الذكاء الاصطناعي',rateL:'سرعة الكلام',voiceL:'من يقرأ الإجابات',voiceApp:'هذا التطبيق (مُوصى به)',voiceSr:'قارئ الشاشة فقط (TalkBack)',
+  cL:'جهات اتصال المساعدة',cName:'الاسم',cPh:'الهاتف (05…)',cN:'زر المساعدة يراسل أول جهة اتصال. اضغط مطولاً على المساعدة للاتصال بدلاً من واتساب.',
+  save:'حفظ',close:'إغلاق',saved:'تم حفظ الإعدادات.',test:'اختبر المفتاح',testOk:'مفتاح الذكاء الاصطناعي يعمل.',
+  sys:'أنت بصيرة، مساعد لشخص كفيف أو ضعيف البصر في دولة الإمارات. ستُقرأ إجابتك بصوت عالٍ، فاكتب جملاً قصيرة وواضحة بدون قوائم أو رموز أو تنسيق. أجب باللغة العربية.',
+  pRead:'اقرأ كل النص الموجود في هذه الصورة بصوت عالٍ وبترتيب القراءة. اقرأ النص العربي بالعربية والنص الإنجليزي بالإنجليزية كما هو مكتوب تماماً. إذا كانت رسالة أو فاتورة أو ملصقاً فابدأ بجملة قصيرة تقول ما هي. إذا كان النص مقطوعاً أو غير واضح فقل أي جزء وكيف أحرك الهاتف (يمين، يسار، أقرب، أبعد). إذا لم يوجد نص فقل ذلك.',
+  pDesc:'صف ما أمامي في 3 إلى 5 جمل قصيرة، الأهم أولاً: الأشخاص والعوائق والدرج والأبواب واللوحات والسيارات وأي خطر. أعطني الاتجاهات بعقارب الساعة أو يمين ويسار والمسافة التقريبية بالخطوات. اقرأ أي لوحة مهمة.',
+  pMoney:'تعرّف على النقود في هذه الصورة. اذكر كل ورقة أو عملة درهم إماراتي تراها وأعطِ المجموع بالدرهم. إذا كانت عملة أخرى فاذكرها. إذا لم تكن متأكداً فقل ذلك وقل كيف أمسك الورقة (مسطحة، أقرب، إضاءة أفضل). لا تخمّن.',
+  pAsk:q=>'أجب عن هذا السؤال عن الصورة: "'+q+'". كن مختصراً وعملياً. إذا لم تكفِ الصورة للإجابة فقل إلى أين أوجّه الكاميرا.'}
+};
+const t=()=>T[S.lang];
+
+// ---------- speech & feedback ----------
+let voices=[];const loadVoices=()=>{voices=speechSynthesis?speechSynthesis.getVoices():[]};if(window.speechSynthesis){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+const isAr=s=>/[؀-ۿ]/.test(s);
+function speak(text,force){S.last=text;setStatus(text);if(S.voice!=='app'&&!force)return;if(!window.speechSynthesis)return;speechSynthesis.cancel();
+ // speak Arabic and Latin parts with matching voices
+ const parts=String(text).split(/(?<=[.!?؟。\n])\s+/).filter(Boolean);
+ for(const p of parts){const u=new SpeechSynthesisUtterance(p),ar=isAr(p);u.lang=ar?'ar-AE':'en-GB';u.rate=S.rate;
+  const v=voices.find(x=>x.lang&&x.lang.toLowerCase().startsWith(ar?'ar':'en'));if(v)u.voice=v;speechSynthesis.speak(u)}}
+function hush(){if(window.speechSynthesis)speechSynthesis.cancel()}
+function setStatus(s,cls){const st=$('status');st.className=cls||'';st.textContent='';setTimeout(()=>{st.textContent=s},30)}
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+let actx=null;function beep(f,ms){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+ms/1000)}catch(e){}}
+
+// ---------- camera ----------
+async function startCam(){if(S.stream)return true;$('camoff').textContent=t().camAsk;
+ try{S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});$('v').srcObject=S.stream;await $('v').play().catch(()=>{});$('camoff').textContent='';return true}
+ catch(e){$('camoff').textContent=t().camOff;return false}}
+function grab(){const v=$('v');if(!v.videoWidth)return null;const max=1280,sc=Math.min(1,max/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*sc);c.height=Math.round(v.videoHeight*sc);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}
+
+// ---------- AI (Claude) ----------
+async function ask(prompt){const x=t();if(!S.key){speak(x.noKey);buzz([80,60,80]);return}
+ if(!(await startCam())){speak(x.camOff);return}
+ let img=grab();if(!img){await new Promise(r=>setTimeout(r,700));img=grab()}if(!img){speak(x.noCam);return}
+ if(S.busy)return;S.busy=true;buzz(60);beep(880,90);setStatus(x.shot,'busy');if(S.voice==='app'){hush();const u=new SpeechSynthesisUtterance(x.shot);u.lang=S.lang==='ar'?'ar-AE':'en-GB';u.rate=S.rate;window.speechSynthesis&&speechSynthesis.speak(u)}
+ const tick=setInterval(()=>buzz(15),1500);
+ try{const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+   body:JSON.stringify({model:S.model,max_tokens:600,system:x.sys,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:img}},{type:'text',text:prompt}]}]})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){const m=(j.error&&j.error.message)||r.status;throw Object.assign(new Error(m),{code:r.status})}
+  const out=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join(' ').replace(/[*#_`>|]/g,'').trim();
+  buzz([40,40,40]);beep(1320,80);speak(out||'…')}
+ catch(e){buzz([200,80,200]);beep(220,250);const code=e.code;speak(code===401||code===403?x.keyErr:(code?x.netErr+' ('+e.message+')':x.netErr));setStatus(S.last,'err')}
+ finally{clearInterval(tick);S.busy=false}}
+
+// ---------- help / SOS ----------
+function getLoc(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res(p.coords),()=>res(null),{enableHighAccuracy:true,timeout:8000,maximumAge:30000})})}
+const intl=ph=>{let d=String(ph||'').replace(/\D/g,'');d=d.replace(/^00/,'');if(!/^971/.test(d))d='971'+d.replace(/^0/,'');return d};
+async function help(call){const x=t(),c=(S.contacts||[]).find(c=>c&&c.ph);if(!c){speak(x.helpNone);return}buzz([300,100,300]);
+ if(call){speak(x.helpCall(c.n||c.ph));location.href='tel:+'+intl(c.ph);return}
+ speak(x.locWait);const p=await getLoc();const m=p?'https://maps.google.com/?q='+p.latitude.toFixed(6)+','+p.longitude.toFixed(6):'';if(!p)speak(x.locFail);
+ speak(x.helpSent(c.n||c.ph));setTimeout(()=>{location.href='https://wa.me/'+intl(c.ph)+'?text='+encodeURIComponent(x.sosMsg(m))},1800)}
+
+// ---------- voice commands ----------
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard='';
+const CMD=[[/(^|\s)(read|reading|text|letter)|اقرأ|إقرأ|اقرا|قراءة|النص|الرسالة/i,'read'],[/money|cash|dirham|note|coin|كم|فلوس|نقود|درهم|دراهم|عملة|ورقة/i,'money'],[/help|emergency|sos|call|مساعدة|ساعد|النجدة|اتصل|طوارئ/i,'help'],[/repeat|again|أعد|كرر|مرة ثانية/i,'again'],[/^(stop|quiet)|توقف|اسكت|كفى/i,'stop'],[/what('s| is) (in front|around|ahead)|describe|look|see|ماذا أمامي|ما أمامي|صف|شو قدامي|وش قدامي|ماذا ترى|ايش قدامي/i,'desc']];
+function runCmd(q){const x=t();for(const[re,a]of CMD)if(re.test(q)){act(a);return}ask(x.pAsk(q))}
+function talkStart(){const x=t();if(!SR){speak(x.noMic);return}hush();try{rec=new SR();rec.lang=S.lang==='ar'?'ar-AE':'en-US';rec.interimResults=false;rec.maxAlternatives=1;heard='';
+  rec.onresult=e=>{heard=Array.from(e.results).map(r=>r[0].transcript).join(' ').trim()};
+  rec.onend=()=>{$('talk').classList.remove('on');if(heard){setStatus(x.heard(heard));runCmd(heard)}};
+  rec.onerror=()=>{$('talk').classList.remove('on')};rec.start();$('talk').classList.add('on');buzz(40);beep(660,70);setStatus(x.listen,'busy')}catch(e){speak(x.noMic)}}
+function talkEnd(){try{rec&&rec.stop()}catch(e){}}
+
+// ---------- actions ----------
+function act(a){const x=t();if(a==='read')ask(x.pRead);else if(a==='desc')ask(x.pDesc);else if(a==='money')ask(x.pMoney);else if(a==='help')help(false);else if(a==='again'){if(S.last)speak(S.last,true)}else if(a==='stop'){hush();setStatus('')}}
+$('read').onclick=()=>act('read');$('desc').onclick=()=>act('desc');$('money').onclick=()=>act('money');
+// tap = WhatsApp with location; long press (or double-tap-and-hold with TalkBack) = phone call
+let hp=null,longDone=false;$('help').addEventListener('pointerdown',()=>{longDone=false;hp=setTimeout(()=>{longDone=true;help(true)},1200)});
+['pointerup','pointerleave','pointercancel'].forEach(ev=>$('help').addEventListener(ev,()=>clearTimeout(hp)));
+$('help').addEventListener('contextmenu',e=>e.preventDefault());
+$('help').addEventListener('click',()=>{if(longDone){longDone=false;return}help(false)});
+$('again').onclick=()=>act('again');$('stop').onclick=()=>act('stop');
+// tap to speak: listening stops by itself when you stop talking; tap again to stop early
+$('talk').onclick=()=>{if($('talk').classList.contains('on'))talkEnd();else talkStart()};
+$('lang').onclick=()=>{S.lang=S.lang==='ar'?'en':'ar';store.set('lang',S.lang);labels();speak(t().ready)};
+
+// ---------- settings ----------
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function openSet(){const x=t(),c=[0,1,2].map(i=>S.contacts[i]||{n:'',ph:''});
+ $('df').innerHTML=`<h2 id="dh">${x.setT}</h2>
+ <label for="fk">${x.keyL}</label><input id="fk" type="password" autocomplete="off" value="${esc(S.key)}" placeholder="sk-ant-…"><div class="note">${x.keyN}</div>
+ <label for="fm">${x.modelL}</label><select id="fm">${['claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5-5'].map(m=>`<option${m===S.model?' selected':''}>${m}</option>`).join('')}</select>
+ <label for="fr">${x.rateL}</label><select id="fr">${[0.8,0.9,1,1.15,1.3,1.5].map(r=>`<option value="${r}"${r==S.rate?' selected':''}>${r}×</option>`).join('')}</select>
+ <label for="fv">${x.voiceL}</label><select id="fv"><option value="app"${S.voice==='app'?' selected':''}>${x.voiceApp}</option><option value="sr"${S.voice==='sr'?' selected':''}>${x.voiceSr}</option></select>
+ <label>${x.cL}</label>${c.map((k,i)=>`<div class="two"><input aria-label="${x.cName} ${i+1}" id="cn${i}" placeholder="${x.cName} ${i+1}" value="${esc(k.n)}"><input aria-label="${x.cPh} ${i+1}" id="cp${i}" inputmode="tel" placeholder="${x.cPh}" value="${esc(k.ph)}"></div>`).join('<div style="height:8px"></div>')}
+ <div class="note">${x.cN}</div>
+ <div class="drow"><button type="button" id="ftest">${x.test}</button></div>
+ <div class="drow"><button type="button" id="fx">${x.close}</button><button type="button" class="p" id="fs">${x.save}</button></div>`;
+ $('fx').onclick=()=>$('dlg').close();
+ $('fs').onclick=()=>{saveSet();$('dlg').close();speak(x.saved)};
+ $('ftest').onclick=async()=>{saveSet();$('dlg').close();await testKey()};
+ $('dlg').showModal();$('fk').focus()}
+function saveSet(){S.key=$('fk').value.trim();S.model=$('fm').value;S.rate=+$('fr').value;S.voice=$('fv').value;S.contacts=[0,1,2].map(i=>({n:$('cn'+i).value.trim(),ph:$('cp'+i).value.trim()})).filter(c=>c.ph);
+ store.set('key',S.key);store.set('model',S.model);store.set('rate',S.rate);store.set('voice',S.voice);store.set('contacts',S.contacts)}
+async function testKey(){const x=t();if(!S.key){speak(x.noKey);return}setStatus('…','busy');
+ try{const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:S.model,max_tokens:10,messages:[{role:'user',content:'Say OK'}]})});
+  if(r.ok)speak(x.testOk);else{const j=await r.json().catch(()=>({}));speak((r.status===401||r.status===403?x.keyErr:x.netErr)+' '+((j.error&&j.error.message)||''))}}catch(e){speak(x.netErr)}}
+$('set').onclick=openSet;
+
+// ---------- labels ----------
+function labels(){const x=t();document.documentElement.lang=S.lang;document.documentElement.dir=S.lang==='ar'?'rtl':'ltr';document.title=x.title+' · '+(S.lang==='ar'?'Basira':'بصيرة');
+ $('ttl').textContent=x.title;$('t-read').textContent=x.read;$('t-desc').textContent=x.desc;$('t-money').textContent=x.money;$('t-help').textContent=x.help;
+ $('talk').textContent=x.talk;$('again').textContent=x.again;$('stop').textContent=x.stop;$('lang').textContent=x.lang;$('lang').setAttribute('aria-label',S.lang==='ar'?'Switch to English':'التبديل إلى العربية');$('set').setAttribute('aria-label',x.setT);
+ if(!S.stream)$('camoff').textContent=x.camOff}
+
+// keyboard / headset shortcuts for testing: 1 read, 2 describe, 3 money, 4 help
+document.addEventListener('keydown',e=>{if($('dlg').open)return;const k={1:'read',2:'desc',3:'money',4:'help'}[e.key];if(k)act(k)});
+
+labels();startCam().then(()=>setStatus(t().ready));
+if(!S.key)setTimeout(()=>setStatus(t().ready+' '+t().noKey),600);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+window.__basira={S,act,runCmd,speak};
+</script>
+</body>
+</html>
